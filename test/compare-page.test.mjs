@@ -1,0 +1,111 @@
+import './test-env.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { demoBundle } from '../lib/demo.mjs';
+
+test('comparison route redirects old links, uses control and experiment slots, and connects the three charts', async t => {
+  const { project } = demoBundle();
+  const pretrain = project.variants.find(variant => variant.id === 'pretrain');
+  const originalProtocol = 'long evaluation cohort record ' + 'continued '.repeat(12);
+  pretrain.protocol.dataset = originalProtocol;
+  pretrain.protocol.preprocessing = '';
+  pretrain.config.outputDir = '/runs/pretrain';
+  const emptyVariant = { ...pretrain, id: 'empty', question: '', hypothesis: '', flow: [], changes: [], evidence: [] };
+  project.variants.push(emptyVariant);
+  const app = { innerHTML: '', querySelectorAll: () => [] };
+  const modal = { innerHTML: '', querySelector: () => null };
+  const events = new Map(), windowEvents = new Map();
+  const location = { hash: '#research' };
+  const history = { state: { existing: true }, replaceState: (state, _, hash) => {
+    assert.equal(state.existing, true);
+    location.hash = hash;
+  } };
+  const document = {
+    querySelector: selector => ({ '#app': app, '#modal-root': modal })[selector] || null,
+    querySelectorAll: () => [],
+    addEventListener: (type, listener) => events.set(type, listener),
+    body: { classList: { add() {}, remove() {} } },
+  };
+  const window = { location, history, scrollY: 0, scrollTo() {}, matchMedia: () => ({matches: false}),
+    addEventListener: (type, listener) => windowEvents.set(type, listener) };
+  const added = { document, window, location };
+  Object.assign(globalThis, added);
+  t.after(() => { for (const key of Object.keys(added)) delete globalThis[key]; });
+  t.mock.method(globalThis, 'setInterval', () => {});
+  t.mock.method(globalThis, 'fetch', async path => ({
+    ok: true,
+    json: async () => path.startsWith('/api/workspace') ? { monitor: { sources: {} } } :
+      { activeProjectId: project.id, projects: [project], notes: [] },
+  }));
+  await import('../public/app.js');
+
+  const click = dataset => events.get('click')({ target: { closest: () => ({ dataset }) }, preventDefault() {}, stopPropagation() {} });
+  const visit = async hash => { location.hash = hash; await windowEvents.get('hashchange')(); };
+  assert.equal(location.hash, '#compare');
+  const sidebar = app.innerHTML.match(/<nav aria-label="主导航">([\s\S]*?)<\/nav>/)?.[1] ?? '';
+  assert.deepEqual([...sidebar.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), ['projects', 'overview', 'experiments', 'compare', 'reproduction', 'notes']);
+  assert.match(app.innerHTML, /aria-label="A · 对照"/);
+  assert.match(app.innerHTML, /aria-label="B · 实验"/);
+  assert.match(app.innerHTML, /<span class="protocol-source" title="long evaluation cohort record/);
+  const matches = app.innerHTML.match(/class="protocol-matches"[^>]*>([\s\S]*?)<\/ul>/)?.[1] ?? '';
+  assert.match(matches, /✓<\/b> 数据划分/);
+  assert.doesNotMatch(matches, /预处理|数据版本/);
+  const flags = app.innerHTML.match(/class="protocol-flags"[^>]*>([\s\S]*?)<\/ul>/)?.[1] ?? '';
+  assert.equal((flags.match(/<li>/g) || []).length, 2);
+  assert.ok(flags.indexOf('数据版本') < flags.indexOf('预处理'));
+  const raw = app.innerHTML.match(/<details class="protocol-raw">([\s\S]*?)<\/details>/)?.[1] ?? '';
+  assert.match(raw, /查看完整核验原文/);
+  assert.ok(raw.includes(originalProtocol));
+  assert.equal((raw.match(/<tr>/g) || []).length, 7);
+  assert.match(app.innerHTML, /<details class="config-runtime-details"><summary>环境与路径差异 · 1 项/);
+  assert.doesNotMatch(app.innerHTML, /class="legend-inline"|class="graph-hint"/);
+
+  click({ action: 'evolution-pick', side: 'right', id: 'context' });
+  click({ action: 'fold-mode', mode: 'panorama' });
+  assert.match(app.innerHTML, /class="radar-a"/);
+  assert.doesNotMatch(app.innerHTML, /id="fold-metric"/);
+  click({ action: 'fold-mode', mode: 'trend' });
+  assert.match(app.innerHTML, /class="trend-line"/);
+  assert.match(app.innerHTML, /id="fold-metric"/);
+  assert.match(app.innerHTML, /全屏放大 ↗/);
+  click({ action: 'navigate', page: 'map' });
+  assert.match(app.innerHTML, /href="#compare" class="map-back"/);
+  await visit('#experiments');
+  assert.doesNotMatch(app.innerHTML, /class="stat-card"/);
+  assert.match(app.innerHTML, /<ul class="experiment-counts"><li><strong>7<\/strong> 方案/);
+  assert.match(app.innerHTML, /<details><summary>研究问题与假设/);
+  click({ action: 'detail', id: emptyVariant.id });
+  assert.match(modal.innerHTML, /方案来源/);
+  assert.match(modal.innerHTML, /结果快照/);
+  assert.doesNotMatch(modal.innerHTML, /研究问题|流程与改动|运行尝试|实现证据|研究笔记/);
+  click({ action: 'detail', id: 'pretrain' });
+  assert.match(modal.innerHTML, /流程与改动/);
+  assert.match(modal.innerHTML, /运行尝试/);
+  assert.match(modal.innerHTML, /实现证据/);
+  await visit('#research');
+  assert.equal(location.hash, '#compare');
+  assert.match(app.innerHTML, /comparison-workbench/);
+  await visit('#experiments');
+  click({ action: 'navigate-research' });
+  assert.equal(location.hash, 'compare');
+  assert.match(app.innerHTML, /comparison-workbench/);
+  await visit('#reproduction');
+  assert.match(app.innerHTML, /暂无复现论文/);
+  click({ action: 'repro-edit', kind: 'paper' });
+  assert.match(app.innerHTML, /id="repro-form"/);
+  assert.match(app.innerHTML, /课题起点模板/);
+  project.reproductions = [{ id: 'paper', title: '测试论文', tolerance: 1, checks: [], targets: [
+    { id: 'a', name: 'Table 1 · Cohort A', metric: 'auc', unit: 'percent', paperValue: .72, note: '排查说明' },
+    { id: 'b', name: 'Table S2 · Cohort B', metric: 'auc', unit: 'percent', paperValue: .74 },
+  ] }];
+  click({ action: 'repro-cancel' });
+  assert.match(app.innerHTML, /class="app-main reproduction-main"/);
+  assert.equal((app.innerHTML.match(/data-repro-group-open="true"/g) || []).length, 1);
+  click({ action: 'repro-target-note', value: 'a' });
+  assert.match(app.innerHTML, /目标说明<\/strong><p>排查说明/);
+  click({ action: 'repro-target-groups', value: 'close' });
+  assert.doesNotMatch(app.innerHTML, /data-repro-row=/);
+  events.get('input')({ target: { id: 'rp-target-search', value: 'Cohort B', selectionStart: 8, selectionEnd: 8 } });
+  assert.match(app.innerHTML, /data-value="Table S2" data-repro-group-open="true"/);
+  assert.doesNotMatch(app.innerHTML, /data-repro-row="a"/);
+});

@@ -1,0 +1,13 @@
+{
+  "name": "research-trail",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "本地科研实验演化与对比工作台",
+  "scripts": {
+    "start": "node server.mjs",
+    "build:site": "node scripts/build-site.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=22" }
+}

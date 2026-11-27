@@ -155,6 +155,8 @@ export function targetOutcome(project, paper, target) {
   const variant = project.variants.find(v => v.id === target.variantId);
   const snapshot = variant && latestSnapshot(project, variant.id);
   const fromVariant = targetMeasurement(project, snapshot, target);
+  const partial = Boolean(snapshot && snapshot.expectedFolds > 0 && snapshot.folds.length < snapshot.expectedFolds);
+  const running = Boolean(variant && project.runs.some(run => run.variantId === variant.id && run.state === 'running'));
   const measurement = fromVariant || (Number.isFinite(target.measuredValue)
     ? { value: target.measuredValue, aggregation: 'recorded' } : null);
   if (measurement) {
@@ -163,12 +165,13 @@ export function targetOutcome(project, paper, target) {
       const tol = (paper.tolerance ?? 1) / (target.unit === 'percent' ? 100 : 1);
       const direction = target.higherIsBetter ?? (metricDirection(target.metric) === 'neutral' ? null : metricDirection(target.metric) === 'higher');
       const favorable = direction !== null && (direction ? delta > 0 : delta < 0);
-      const source = fromVariant ? { sourceKind: 'variant' } :
+      const source = fromVariant ? { sourceKind: 'variant', partial } :
         { sourceKind: 'recorded', measuredSource: target.measuredSource || '已核验记录' };
-      return { variant, snapshot, measurement, delta, favorable, ...source, status: Math.abs(delta) <= tol + Number.EPSILON * Math.max(1, tol) ? 'good' : 'bad' };
+      const aligned = Math.abs(delta) <= tol + Number.EPSILON * Math.max(1, tol);
+      const status = fromVariant && (partial || running) ? 'work' : aligned ? 'good' : 'bad';
+      return { variant, snapshot, measurement, delta, favorable, ...source, status };
     }
   }
-  const running = variant && project.runs.some(run => run.variantId === variant.id && run.state === 'running');
   return { variant, snapshot, status: running ? 'work' : 'pending' };
 }
 

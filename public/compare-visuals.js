@@ -86,7 +86,7 @@ const percentPointText = (rule, value) => titleFor(rule, value, true).replace(' 
 const legend = '<span class="fold-key-a">● A 对照</span> · <span class="fold-key-b">● B 实验</span>';
 
 function chartSvg(plot, label, widthClass = 'fold-compact') {
-  return `<div class="fold-svg-scroll"><svg class="fold-svg ${widthClass}" role="group" aria-label="${label}"
+  return `<p class="horizontal-scroll-hint">左右滑动查看完整图表</p><div class="fold-svg-scroll" role="region" aria-label="${label}滚动区域" tabindex="0"><svg class="fold-svg ${widthClass}" role="group" aria-label="${label}"
     width="${plot.width}" height="${plot.height}" viewBox="0 0 ${plot.width} ${plot.height}" style="--plot-width:${plot.width}px">${plot.shapes}</svg></div>`;
 }
 

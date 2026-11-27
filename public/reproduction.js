@@ -121,13 +121,15 @@ function renderTarget(project, target, outcome, selected, view, labels) {
     `<small class="rp-recorded-source" title="已核验记录：${esc(measuredSource)}">${esc(measuredSource)}</small>` : ''}`;
   const quick = variant ? `<button type="button" class="text-button" data-action="detail" data-id="${esc(variant.id)}">方案详情</button>` +
     (project.variants.length > 1 ? `<button type="button" class="text-button" data-action="compare-with" data-id="${esc(variant.id)}">方案对比</button>` : '') : '';
-  const deltaClass = status === 'good' ? 'rp-delta-good' : favorable ? 'rp-delta-favorable' : status === 'bad' ? 'rp-delta-bad' : '';
+  const deltaClass = status === 'good' ? 'rp-delta-good' : status === 'bad' ? (favorable ? 'rp-delta-favorable' : 'rp-delta-bad') : '';
+  const deltaText = measurement ? formatTargetDelta(delta, target.unit) : status === 'work' ? '进行中' : '—';
+  const stateLabel = status === 'work' && outcome.partial ? '阶段结果' : TARGET_STATES[status];
   return `<tr role="row" data-repro-row="${esc(target.id)}" class="${selected || noteOpen ? 'rp-selected' : ''}">
     ${cell('目标实验', name + `<div class="rp-target-meta"><small class="rp-metric">${esc(label)}</small>${note}</div>`)}
     ${cell('论文报告', formatTargetValue(target.paperValue, target.unit), 'mono')}
     ${cell('绑定我的方案', binding)}
-    ${cell('差距 (Δ)', `<span class="rp-delta ${deltaClass}">${status === 'work' ? '进行中' : formatTargetDelta(delta, target.unit)}</span>`, 'rp-delta-cell')}
-    ${cell('状态', badge(status, TARGET_STATES[status]) + `<div class="rp-row-actions">${actions('target', target)}${quick}</div>`)}</tr>
+    ${cell('差距 (Δ)', `<span class="rp-delta ${deltaClass}">${deltaText}</span>`, 'rp-delta-cell')}
+    ${cell('状态', badge(status, stateLabel) + `<div class="rp-row-actions">${actions('target', target)}${quick}</div>`)}</tr>
     ${noteOpen && target.note ? `<tr role="row" class="rp-detail-row"><td role="cell" colspan="5"><strong>目标说明</strong><p>${esc(target.note)}</p></td></tr>` : ''}`;
 }
 
@@ -223,7 +225,7 @@ export function renderReproduction(project, view = {}) {
   <div class="rp-page">
     <div class="rp-bar"><div class="rp-chips" role="group" aria-label="切换论文">${chips(papers.map(p => [p.id, p.title]), paper.id, 'paper')}</div><div class="rp-actions">${copyPrompt}${add}</div></div>
     ${edit('paper')}
-    <section class="panel rp-panel rp-overview">
+    <section class="panel rp-panel rp-overview" aria-label="论文复现进度">
       <div class="rp-bar"><div><h2>${esc(paper.title)}${paper.year ? ' · ' + esc(paper.year) : ''}</h2>
         ${notes([paper.venue, paper.syncedAt ? 'AI 同步 ' + fmtTime(paper.syncedAt) : ''].filter(Boolean).join(' · '))}
         ${url ? `<a class="rp-source" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(source)} ↗</a>` : notes(source)}</div>
@@ -233,15 +235,15 @@ export function renderReproduction(project, view = {}) {
       <div class="rp-chips" role="group" aria-label="按达标状态筛选">${chips(Object.entries(TARGET_STATES).map(([key, label]) => [key, label + ' ' + counts[key]]), filter, 'filter')}</div>
       <small class="rp-note">比例指标按百分点，标量按原值。达标以落在容差内为准。</small>
     </section>
-    <section class="panel rp-panel">
-      <div class="rp-bar"><h2>目标实验</h2>${button('edit', '＋ 添加目标实验', 'data-kind="target"', 'button secondary')}</div>${edit('target')}
+    <section class="panel rp-panel" aria-labelledby="rp-target-heading">
+      <div class="rp-bar"><h2 id="rp-target-heading">目标实验</h2>${button('edit', '＋ 添加目标实验', 'data-kind="target"', 'button secondary')}</div>${edit('target')}
       ${paper.targets.length ? `<div class="rp-bar rp-target-tools"><input type="search" id="rp-target-search" value="${esc(search)}" aria-label="搜索目标实验" placeholder="搜索实验名称或指标">
         <div class="rp-actions">${button('target-groups', '全部展开', 'data-value="open"')}${button('target-groups', '全部收起', 'data-value="close"')}</div></div>` : ''}
       ${groups.length ? renderTargetGroups(project, groups, evaluated, target, view, labels, defaultGroup, filter !== 'all' || Boolean(query)) :
         '<p class="muted">' + (paper.targets.length ? '没有匹配的目标实验。' : '添加论文报告的目标，再绑定已有方案。') + '</p>'}
     </section>
-    <section class="panel rp-panel">
-      <div class="rp-bar"><h2>原文与实现核对</h2><div class="rp-actions">
+    <section class="panel rp-panel" aria-labelledby="rp-check-heading">
+      <div class="rp-bar"><h2 id="rp-check-heading">原文与实现核对</h2><div class="rp-actions">
       ${button('edit', '套用模板', 'data-kind="template"', 'button secondary')}${button('edit', '＋ 自定义核对项', 'data-kind="check"', 'button secondary')}</div></div>
       <p class="rp-context">${context}</p>
       <div class="rp-chips" role="group" aria-label="按核对分组筛选">${chips([['all','全部'],...CHECK_GROUPS.map(g => [g,g])], group, 'group')}</div>

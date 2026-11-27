@@ -96,7 +96,7 @@ export function createBrowserEngine(storage = getStorage()) {
     const requireProject = () => { if (!project) throw new Error('项目不存在。'); };
     switch (endpoint) {
       case 'state': return state;
-      case 'health': return { application: 'research-trail', version: '0.1.0' };
+      case 'health': return { application: 'research-trail', version: '0.1.1' };
       case 'workspace':
         requireProject();
         return { projectId: project.id, revision: state.revision, subtasks: project.subtasks || [], metricProfile: project.metricProfile,

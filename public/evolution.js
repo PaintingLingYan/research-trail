@@ -186,7 +186,7 @@ const pickButtons = (variant, ui) => `<span class="evolution-picks">${['left', '
 function renderTree(project, ui, context) {
   const { snapshots, byId, rule, referenceFor } = context;
   const columns = differenceColumns(project.variants);
-  return `<div class="evolution-table-scroll" tabindex="0" role="region" aria-label="演化树表"><table class="evolution-table">
+  return `<p class="horizontal-scroll-hint evolution-scroll-hint">左右滑动查看完整树表</p><div class="evolution-table-scroll" tabindex="0" role="region" aria-label="演化树表"><table class="evolution-table">
     <thead><tr><th scope="col">方案谱系</th>${columns.map(key => `<th scope="col" title="${esc(key)}"><code>${esc(configLabel(key))}</code></th>`).join('')}<th scope="col">核心改动</th><th scope="col">${esc(rule.label)} · Δ</th><th scope="col">完成度</th></tr></thead>
     <tbody>${treeRows(project.variants).map(({ variant: v, branch }) => {
       const parent = byId.get(v.parentId), changed = new Set(parent ? splitConfigDiff(parent.config, v.config).algorithm.map(r => r.key) : []);

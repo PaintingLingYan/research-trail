@@ -2,6 +2,8 @@ import './test-env.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { demoBundle } from '../lib/demo.mjs';
+import { icon } from '../public/icons.js';
+import { readFileSync } from 'node:fs';
 
 test('comparison route redirects old links, uses control and experiment slots, and connects the three charts', async t => {
   const { project } = demoBundle();
@@ -44,7 +46,21 @@ test('comparison route redirects old links, uses control and experiment slots, a
   assert.equal(location.hash, '#compare');
   const sidebar = app.innerHTML.match(/<nav aria-label="主导航">([\s\S]*?)<\/nav>/)?.[1] ?? '';
   assert.deepEqual([...sidebar.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), ['projects', 'overview', 'experiments', 'compare', 'reproduction', 'notes']);
+  const items = [...sidebar.matchAll(/<a href="#([^"]+)" title="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  const navIcons = ['folder', 'grid', 'flask', 'compare', 'paper', 'note'];
+  assert.deepEqual(items.map(item => item[2]), ['我的项目', '任务工作台', '实验方案', '方案对比', '论文复现', '研究笔记']);
+  items.forEach((item, i) => assert.ok(item[3].startsWith(icon(navIcons[i]))));
+  assert.match(app.innerHTML, /<aside class="sidebar" aria-label="工作台侧栏"/);
+  assert.match(app.innerHTML, /<aside class="panel compare-evolution" aria-labelledby="compare-evolution-heading"/);
+  assert.match(app.innerHTML, /<h2 id="compare-evolution-heading">方案演化<\/h2>/);
+  assert.equal((app.innerHTML.match(/<main\b/g) || []).length, 1);
   assert.match(app.innerHTML, /aria-label="A · 对照"/);
+  assert.match(app.innerHTML, /左右滑动查看完整图表/);
+  assert.match(app.innerHTML, /data-graph-control="fit">适应画布/);
+  assert.match(app.innerHTML, /data-graph-control="center">定位/);
+  click({ action: 'view', view: 'list' });
+  assert.match(app.innerHTML, /左右滑动查看完整树表/);
+  click({ action: 'view', view: 'route' });
   assert.match(app.innerHTML, /aria-label="B · 实验"/);
   assert.match(app.innerHTML, /<span class="protocol-source" title="long evaluation cohort record/);
   const matches = app.innerHTML.match(/class="protocol-matches"[^>]*>([\s\S]*?)<\/ul>/)?.[1] ?? '';
@@ -72,6 +88,7 @@ test('comparison route redirects old links, uses control and experiment slots, a
   assert.match(app.innerHTML, /href="#compare" class="map-back"/);
   await visit('#experiments');
   assert.doesNotMatch(app.innerHTML, /class="stat-card"/);
+  assert.match(app.innerHTML, /左右滑动查看完整方案表/);
   assert.match(app.innerHTML, /<ul class="experiment-counts"><li><strong>7<\/strong> 方案/);
   assert.match(app.innerHTML, /<details><summary>研究问题与假设/);
   click({ action: 'detail', id: emptyVariant.id });
@@ -100,6 +117,10 @@ test('comparison route redirects old links, uses control and experiment slots, a
   ] }];
   click({ action: 'repro-cancel' });
   assert.match(app.innerHTML, /class="app-main reproduction-main"/);
+  assert.match(app.innerHTML, /aria-label="论文复现进度"/);
+  const headings = [...app.innerHTML.matchAll(/<section\b[^>]*aria-labelledby="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(headings, ['rp-target-heading', 'rp-check-heading']);
+  for (const id of headings) assert.equal(app.innerHTML.split('id="' + id + '"').length, 2);
   assert.equal((app.innerHTML.match(/data-repro-group-open="true"/g) || []).length, 1);
   click({ action: 'repro-target-note', value: 'a' });
   assert.match(app.innerHTML, /目标说明<\/strong><p>排查说明/);
@@ -108,4 +129,27 @@ test('comparison route redirects old links, uses control and experiment slots, a
   events.get('input')({ target: { id: 'rp-target-search', value: 'Cohort B', selectionStart: 8, selectionEnd: 8 } });
   assert.match(app.innerHTML, /data-value="Table S2" data-repro-group-open="true"/);
   assert.doesNotMatch(app.innerHTML, /data-repro-row="a"/);
+});
+
+test('compact layout keeps the project crumb, badges and diagram tools within their flex containers', () => {
+  const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /\.breadcrumb \{ flex: 1 1 0; min-width: 0; overflow: hidden;/);
+  assert.match(css, /\.breadcrumb \.badge \{ flex: none; \}/);
+  assert.match(css, /\.evolution-toolbar, \.evolution-view \.graph-toolbar \{ flex-wrap: wrap;/);
+  assert.match(css, /@media \(max-width: 540px\) \{\s*\.engine-label-full \{ display: none; \}\s*\.engine-label-short \{ display: inline; \}/);
+});
+
+test('secondary text and the pair annotations use a palette meeting 4.5:1 on light surfaces', () => {
+  const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  const luminance = hex => hex.match(/../g).map(pair => parseInt(pair, 16) / 255)
+    .map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4)
+    .reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0);
+  for (const token of ['muted', 'green', 'amber', 'red']) {
+    const color = css.match(new RegExp('--' + token + ': #([a-f0-9]{6});'))[1];
+    for (const surface of ['ffffff', 'f7f8fa', 'f6f1fa', 'fdfbff']) {
+      assert.ok((luminance(surface) + .05) / (luminance(color) + .05) >= 4.5, token + ' on #' + surface);
+    }
+  }
+  assert.match(css, /\.breadcrumb-home\s*\{[^}]*color:\s*var\(--muted\)/);
+  assert.match(css, /\.fold-pair\s*\{[^}]*fill:\s*var\(--muted\)/);
 });

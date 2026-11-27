@@ -15,7 +15,7 @@ import { friendlyError } from './feedback.js';
 import {addDetectedMonitors, MONITOR_ALIASES, configureMonitorAliases} from './monitor-setup.js';
 let monitorSetupDefinitions=[];
 let monitoring = {sources:{}}, workspaceBusy = false;
-let serviceOffline = false;
+let serviceOffline = false, pendingWrites = 0, writeGeneration = 0;
 function syncStatus(text='') {
   const node=document.querySelector('#sync-status');
   if(!node)return;
@@ -91,7 +91,8 @@ const staticMode = window.__RESEARCH_TRAIL_STATIC__ === true;
 const companionKey = 'research-trail:companion:v1';
 const defaultCompanionUrl = 'http://127.0.0.1:4317';
 let companion = { enabled: false, url: defaultCompanionUrl, token: '' };
-let companionSettings, connectionError = '';
+let companionSettings, connectionIssue = '';
+const workspacePath = id => 'workspace?projectId=' + encodeURIComponent(id);
 if (staticMode) {
   configureMonitorAliases([]);
   try {
@@ -110,17 +111,37 @@ function saveBridge(settings) {
   companion = settings;
   try { localStorage.setItem(companionKey, JSON.stringify(settings)); } catch {}
 }
-function companionStatus(error) {
-  connectionError = error;
+function companionStatus(issue) {
+  if (connectionIssue === issue || connectionIssue === 'auth' && issue === 'offline') return;
+  connectionIssue = issue;
+  const rePair = issue === 'auth';
+  const status = rePair ? '配对口令失效或站点已移出信任列表，请重新配对。' : '本地助手暂时离线，正在自动重连。';
+  const source = store ? '当前显示上次读取的本机记录。' : '本机记录暂不可用，仍处于本机模式。';
+  const settings = '<button type="button" data-action="companion-settings">打开连接设置</button>';
+  const demo = '<button type="button" data-action="companion-disconnect">' + (rePair ? '' : '临时') + '切回在线演示</button>';
+  const retry = '<button type="button" data-action="companion-retry">立即重试</button>';
+  const actions = '<div class="bridge-actions">' + (rePair ? '' : retry) + settings + demo + '</div>';
   const node = $('#sync-status');
-  if (!node) return;
-  node.hidden = !error;
-  if (!error) { node.textContent = ''; return; }
-  node.innerHTML = `<span>${esc(error)}</span><button type="button" data-action="companion-disconnect">断开并切回在线演示</button>`;
+  if (node) {
+    node.hidden = !issue || !store;
+    node.innerHTML = issue && store ? '<span>' + status + source + '</span>' + actions : '';
+  }
+  if (issue && !store) {
+    $('#app').innerHTML = '<main class="boot bridge-wait"><h1>' + status + '</h1><p>' + source + '</p>'
+      + (rePair ? '' : '<p>若本机服务已运行，请确认本站仍在信任列表中。</p>') + actions + '</main>';
+  }
+  const indicator = $('.engine-indicator');
+  if (indicator) indicator.outerHTML = modeButton();
 }
-const modeButton = () => `<button type="button" class="local-indicator engine-indicator ${staticMode && companion.enabled ? 'engine-connected' : ''}"
-  data-action="companion-settings">${!staticMode ? '本地引擎' : companion.enabled ? '已连本地助手' : '在线演示 · 连接本地助手'}</button>`;
-async function remoteApi(settings, path, body) {
+const modeButton = () => {
+  const [full, short] = !staticMode ? ['本地引擎', '本地引擎']
+    : !companion.enabled ? ['在线演示 · 连接本地助手', '连本地']
+    : connectionIssue === 'auth' ? ['本地助手 · 需重新配对', '重新配对']
+    : connectionIssue ? ['本地助手暂时离线', '本地离线'] : ['已连本地助手', '已连本地'];
+  return `<button type="button" class="local-indicator engine-indicator ${staticMode && companion.enabled && !connectionIssue ? 'engine-connected' : ''}"
+    data-action="companion-settings" aria-label="${full}" title="${full}"><span class="engine-label-full">${full}</span><span class="engine-label-short">${short}</span></button>`;
+};
+async function remoteApi(settings, path, body, timeout = 8000) {
   // Restrict the token to loopback and prevent redirects from forwarding it.
   const url = localCompanionUrl(settings.url);
   if (!url) throw new Error('本地地址仅支持 127.0.0.1 或 localhost。');
@@ -130,26 +151,40 @@ async function remoteApi(settings, path, body) {
   try {
     response = await fetch(`${url}/api/${path}`, { method: body === undefined ? 'GET' : 'POST', headers,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }), credentials: 'omit', redirect: 'error', cache: 'no-store',
-      signal: AbortSignal.timeout(8000) });
+      signal: AbortSignal.timeout(timeout) });
   } catch {
     const error = new Error('无法连接本地助手。请确认服务已运行，并把本站来源加入信任白名单。');
-    error.bridge = true;
+    error.bridge = 'offline';
     throw error;
   }
+  const authError = response.status === 401 || response.status === 403;
   let data;
   try { data = await response.json(); } catch {
     const error = new Error('本地地址未返回可用的研迹助手响应。');
-    error.bridge = true;
+    error.status = response.status;
+    error.bridge = authError ? 'auth' : 'offline';
     throw error;
   }
   if (!response.ok) {
     const error = new Error(data?.error || '本地助手请求失败。');
-    error.bridge = response.status === 401 || response.status === 403 || response.status >= 500;
+    error.status = response.status;
+    error.bridge = authError ? 'auth' : response.status >= 500 ? 'offline' : '';
     throw error;
   }
   return data;
 }
 
+async function readCompanionWorkspace(settings, timeout) {
+  const read = path => remoteApi(settings, path, undefined, timeout);
+  const state = await read('state');
+  if (!Array.isArray(state?.projects)) throw new Error('本地助手返回的项目数据无效。');
+  const active = state.projects.find(p => p.id === state.activeProjectId) || state.projects[0];
+  const [workspace, aliases] = await Promise.all([
+    active ? read(workspacePath(active.id)) : {}, read('monitor/aliases'),
+  ]);
+  if (!Array.isArray(aliases)) throw new Error('本地助手返回的服务器列表无效。');
+  return { state, aliases, monitor: workspace.monitor || { sources: {} } };
+}
 async function refreshMonitorAliases() {
   if (staticMode && !companion.enabled) return;
   try {
@@ -170,18 +205,17 @@ async function companionModal() {
       <form id="companion-origin-form"><label>添加公网受信任站点（粘贴你的线上网页地址）<input type="url" name="origin" placeholder="https://xxx.qoder.zone" required></label>
         <button type="submit" class="button primary">添加</button><p class="form-error" role="alert"></p></form>
       <ul class="engine-origins">${list(companionSettings.allowedOrigins, true)}${list(companionSettings.envOrigins, false)}</ul></div>`);
-  } else if (companion.enabled) {
+  } else if (companion.enabled && !connectionIssue) {
     showModal(modalHead('', '已连接本地助手') + `<div class="modal-body engine-modal"><p><code>${esc(companion.url)}</code></p>
-      ${connectionError ? `<p class="form-error">${esc(connectionError)}</p>` : ''}
       <button type="button" class="button secondary" data-action="companion-disconnect">断开并切回在线演示</button></div>`);
   } else {
-    showModal(modalHead('', '连接本地助手') + `<div class="modal-body engine-modal">
+    showModal(modalHead('', companion.enabled ? '重新配对本地助手' : '连接本地助手') + `<div class="modal-body engine-modal">
       <ol><li>在本机研迹（<code>127.0.0.1:4317</code>）点右上角「本地引擎」。</li><li>把本站地址加入受信任站点。 <button type="button" class="text-button" data-action="companion-copy-origin">复制本站地址</button></li>
       <li>复制本机配对口令，粘贴到下方并点击测试连接。</li></ol>
       <form id="companion-connect-form" class="form-body"><label>本地地址<input type="url" name="url" value="${esc(companion.url)}" required></label>
         <label>配对口令<input type="password" name="token" autocomplete="off" required pattern="[a-f0-9]{64}" placeholder="粘贴本机 64 位配对口令"></label>
         <p class="form-error" role="alert"></p><button type="submit" class="button primary">测试并连接</button></form>
-      <button type="button" class="text-button" data-action="companion-reset-confirm">重置演示数据</button></div>`);
+      ${companion.enabled ? '<button type="button" class="text-button" data-action="companion-disconnect">切回在线演示</button>' : '<button type="button" class="text-button" data-action="companion-reset-confirm">重置演示数据</button>'}</div>`);
   }
 }
 function acceptMode(next, monitor) {
@@ -203,24 +237,34 @@ async function disconnectCompanion() {
 }
 
 async function api(path, body) {
-  if (staticMode) {
-    if (!companion.enabled) return browserApi(path, body);
-    const current = companion;
-    try {
-      const data = await remoteApi(current, path, body);
-      if (current !== companion) throw new Error('连接已切换，请重新操作。');
-      return data;
-    } catch (error) {
-      if (current === companion && error.bridge) companionStatus(error.message);
+  const writing = body !== undefined;
+  if (writing) { pendingWrites++; writeGeneration++; }
+  try {
+    if (staticMode) {
+      if (!companion.enabled) return await browserApi(path, body);
+      const current = companion;
+      try {
+        const data = await remoteApi(current, path, body);
+        if (current !== companion) throw new Error('连接已切换，请重新操作。');
+        return data;
+      } catch (error) {
+        if (current === companion && error.bridge) companionStatus(error.bridge);
+        throw error;
+      }
+    }
+    const response = await fetch(`/api/${path}`, writing ? {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    } : {});
+    const data = await response.json();
+    if (!response.ok) {
+      const error = new Error(friendlyError(data.error || '请求失败'));
+      error.status = response.status;
       throw error;
     }
+    return data;
+  } finally {
+    if (writing) pendingWrites--;
   }
-  const response = await fetch(`/api/${path}`, body === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(friendlyError(data.error || '请求失败'));
-  return data;
 }
 function toast(message, error = false) {
   if (error) message = friendlyError(message);
@@ -249,13 +293,13 @@ function shell() {
   if (!p) return `<div class="app-main empty-projects"><header class="topbar">研迹${modeButton()}</header><main id="main-content">${projectsPage()}</main></div>`;
   if (ui.page === 'map') return fullMap(p);
   const count = notesFor().filter(n => n.type === 'question').length;
-  return `<aside class="sidebar">
+  return `<aside class="sidebar" aria-label="工作台侧栏">
     <a class="brand" href="#projects" aria-label="我的项目首页"><span class="brand-mark"><b></b><b></b><b></b></span><span>研迹<span class="brand-en">RESEARCH TRAIL</span></span></a>
     <button class="project-switch" data-action="projects"><span class="project-avatar">${icon('flask')}</span><span><strong>${esc(p.name)}</strong><small>${esc(projectCounts(p))}</small></span>${icon('down')}</button>
     <nav aria-label="主导航">
-      ${nav('projects', 'grid', '我的项目', '')}
+      ${nav('projects', 'folder', '我的项目', '')}
       ${nav('overview', 'grid', '任务工作台', '')}
-      ${nav('experiments', 'grid', '实验方案', recordsOnlyProject(p)?p.runs.length:p.variants.length)}
+      ${nav('experiments', 'flask', '实验方案', recordsOnlyProject(p)?p.runs.length:p.variants.length)}
       ${nav('compare', 'compare', '方案对比', '')}
       ${nav('reproduction', 'paper', '论文复现', reproductionPapers(p).length || '')}
       ${nav('notes', 'note', '研究笔记', count || '')}
@@ -274,7 +318,7 @@ function shell() {
   </div>`;
 }
 function nav(page, ico, name, count) {
-  return `<a href="#${page}" aria-label="${name}${count !== '' ? ` ${count}` : ''}" class="nav-item ${(page === 'overview' ? workspaceRoute(ui.page) : ui.page === page) ? 'active' : ''}">${icon(ico)}<span>${name}</span>${count !== '' ? `<em>${count}</em>` : ''}</a>`;
+  return `<a href="#${page}" title="${esc(name)}" aria-label="${esc(name)}${count !== '' ? ` ${count}` : ''}" class="nav-item ${(page === 'overview' ? workspaceRoute(ui.page) : ui.page === page) ? 'active' : ''}">${icon(ico)}<span>${name}</span>${count !== '' ? `<em>${count}</em>` : ''}</a>`;
 }
 function heading(eyebrow, title, subtitle, buttons = '') {
   return `<section class="page-heading"><h1>${title}</h1>${buttons ? `<div class="heading-actions">${buttons}</div>` : ''}</section>`;
@@ -297,7 +341,7 @@ function experimentSummary(p) {
     </dl></details>` : ''}</section>`;
 }
 function fullMap(p) {
-  return `<main class="map-page"><header class="map-header"><a href="#compare" class="map-back" data-action="navigate" data-page="compare">${icon('chevron')}返回</a><strong>${icon('route')}${esc(p.name)} · 研究路线</strong><label class="map-locator" ${ui.view === 'list' ? 'hidden' : ''}>定位方案<select data-locate aria-label="定位方案">${p.variants.map(v => `<option value="${esc(v.id)}" ${v.id === p.baselineId ? 'selected' : ''}>${esc(v.code)} · ${esc(v.name)}</option>`).join('')}</select></label></header>${renderEvolution(p, ui)}<footer class="map-footer">${p.variants.length} 个方案</footer></main>`;
+  return `<main class="map-page" aria-label="方案演化画布"><header class="map-header"><a href="#compare" class="map-back" data-action="navigate" data-page="compare">${icon('chevron')}返回</a><strong>${icon('route')}${esc(p.name)} · 研究路线</strong><label class="map-locator" ${ui.view === 'list' ? 'hidden' : ''}>定位方案<select data-locate aria-label="定位方案">${p.variants.map(v => `<option value="${esc(v.id)}" ${v.id === p.baselineId ? 'selected' : ''}>${esc(v.code)} · ${esc(v.name)}</option>`).join('')}</select></label></header>${renderEvolution(p, ui)}<footer class="map-footer">${p.variants.length} 个方案</footer></main>`;
 }
 function filteredVariants() {
   return project().variants.filter(v => {
@@ -319,7 +363,7 @@ function variantTable(variants) {
   if (!variants.length) return empty('没有匹配的方案', '试试其他关键词，或导入新的实验。');
   variants = variants.slice().sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
   const p=project(),rule=headlineMetric(p);
-  return `<div class="table-scroll"><table class="variant-table"><thead><tr><th>实验方案</th><th>本次变化</th><th>结果范围</th><th>${esc(rule.label)}</th><th>运行记录</th><th></th></tr></thead><tbody>${variants.map(v => {
+  return `<p class="horizontal-scroll-hint">左右滑动查看完整方案表</p><div class="table-scroll" role="region" aria-label="实验方案表" tabindex="0"><table class="variant-table"><thead><tr><th>实验方案</th><th>本次变化</th><th>结果范围</th><th>${esc(rule.label)}</th><th>运行记录</th><th></th></tr></thead><tbody>${variants.map(v => {
     const s = latestSnapshot(p, v.id), runs = p.runs.filter(r => r.variantId === v.id);
     return `<tr><td><button class="table-variant" data-action="detail" data-id="${esc(v.id)}"><span class="variant-symbol">${icon('flask')}</span><span><strong>${esc(v.name)}</strong><small>${esc(v.code)} ${v.id === p.baselineId ? '· 当前基准' : ''}</small></span></button></td><td class="change-cell">${esc(v.summary || '变化尚未记录')}</td><td>${badge(completeness(s), !s ? 'neutral' : s.folds.length === s.expectedFolds ? 'green' : 'amber', true)}</td><td class="mono">${esc(snapshotMetric(s,rule))}</td><td>${runs.length} 次<span class="run-suffix">${runs.filter(r => r.state === 'failed').length ? ` · ${runs.filter(r => r.state === 'failed').length} 次失败` : ''}</span></td><td><button class="text-button" data-action="compare-with" data-id="${esc(v.id)}">对比 ${icon('arrow')}</button></td></tr>`;
   }).join('')}</tbody></table></div>`;
@@ -343,7 +387,7 @@ function comparePage() {
   return `${heading('', '方案对比', '',
     `<button class="button secondary" data-action="export">${icon('download')}导出对比</button><button class="button primary" data-action="add-note">${icon('note')}记录判断</button>`)}
     <div class="comparison-workbench ${ui.evolutionCollapsed ? 'evolution-collapsed' : ''}">
-    <aside class="panel compare-evolution"><div class="comparison-panel-head"><h2>方案演化</h2><div class="evolution-head-actions"><button class="text-button" data-action="navigate" data-page="map">全屏放大 ↗</button><button class="text-button" data-action="toggle-evolution" aria-expanded="${!ui.evolutionCollapsed}">${ui.evolutionCollapsed ? '展开演化' : '折叠'}</button></div></div>
+    <aside class="panel compare-evolution" aria-labelledby="compare-evolution-heading"><div class="comparison-panel-head"><h2 id="compare-evolution-heading">方案演化</h2><div class="evolution-head-actions"><button class="text-button" data-action="navigate" data-page="map">全屏放大 ↗</button><button class="text-button" data-action="toggle-evolution" aria-expanded="${!ui.evolutionCollapsed}">${ui.evolutionCollapsed ? '展开演化' : '折叠'}</button></div></div>
     ${ui.evolutionCollapsed ? '' : renderEvolution(p, ui)}</aside>
     <div class="compare-right">
     <section class="compare-selector panel">
@@ -863,6 +907,7 @@ async function handleAction(button) {
   const action = button.dataset.action;
   try {
     if (action === 'companion-settings') { await companionModal(); return; }
+    if (action === 'companion-retry') { await refreshWorkspace(); return; }
     if (action === 'companion-disconnect') { await disconnectCompanion(); return; }
     if (action === 'companion-copy-origin' || action === 'companion-copy-token') {
       await navigator.clipboard.writeText(action === 'companion-copy-origin' ? location.origin : companionSettings.token);
@@ -1085,7 +1130,7 @@ document.addEventListener('click', event => {
   if (button && !button.disabled) {
     event.preventDefault();
     if (button.dataset.action.startsWith('evolution-')) event.stopPropagation();
-    handleAction(button);
+    return handleAction(button);
   }
   else if (event.target.classList.contains('modal-backdrop')) closeModal();
   else if (!event.target.closest('select, input, textarea, button, a, label')) {
@@ -1152,16 +1197,12 @@ document.addEventListener('submit', async event => {
         const candidate = { enabled: true, url: localCompanionUrl(fd.get('url')), token: String(fd.get('token')).trim() };
         const health = await remoteApi(candidate, 'health');
         if (health.application !== 'research-trail' || !health.companion || !health.authenticated) throw new Error('配对口令无效，请在本机研迹重新复制。');
-        const next = await remoteApi(candidate, 'state');
-        if (!Array.isArray(next.projects)) throw new Error('本地助手返回的项目数据无效。');
-        const active = next.projects.find(p => p.id === next.activeProjectId);
-        const workspace = active ? await remoteApi(candidate, 'workspace?projectId=' + encodeURIComponent(active.id)) : {};
-        const aliases = await remoteApi(candidate, 'monitor/aliases');
+        const { state, monitor, aliases } = await readCompanionWorkspace(candidate);
         if (!form.isConnected) return;
         saveBridge(candidate);
         configureMonitorAliases(aliases);
         companionStatus('');
-        acceptMode(next, workspace.monitor || { sources: {} });
+        acceptMode(state, monitor);
         toast('已连接本地助手');
       }
     } catch (error) { if (errorBox) errorBox.textContent = error.message; }
@@ -1254,74 +1295,97 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('hashchange', async () => {
   const page = pageFromHash();
-  if (validPage(page) && ui.page !== page) { ui.page = page; ui.experimentTabTask=''; closeModal(); render(); window.scrollTo(0, 0); }
-});
-try {
-  try {
-    const next = await api('state');
-    const active = next.projects.find(p => p.id === next.activeProjectId) || next.projects[0];
-    if (active) monitoring = (await api('workspace?projectId=' + encodeURIComponent(active.id))).monitor;
-    if (staticMode && companion.enabled) configureMonitorAliases(await api('monitor/aliases'));
-    else if (!staticMode) await refreshMonitorAliases();
-    store = next;
-  } catch (error) {
-    if (!staticMode || !companion.enabled) throw error;
-    saveBridge({ ...companion, enabled: false });
-    configureMonitorAliases([]);
-    store = await browserApi('state');
-    monitoring = { sources: {} };
-    const node = $('#sync-status');
-    if (node) {
-      node.hidden = false;
-      node.innerHTML = '<span>本地助手暂不可用，已显示在线演示。</span><button type="button" data-action="companion-settings">重新连接</button>';
-    }
+  if (validPage(page) && ui.page !== page) {
+    ui.page = page; ui.experimentTabTask = '';
+    if (store) { closeModal(); render(); window.scrollTo(0, 0); }
   }
-  const page = pageFromHash();
-  if (validPage(page)) ui.page = page;
-  setDefaults(); render();
-} catch (e) {
-  $('#app').innerHTML = `<div class="boot">${icon('info')}<h2>无法打开本地工作台</h2><p>${esc(friendlyError(e))}</p><p>请重新启动研迹，再刷新此页。</p><button class="button secondary" data-action="reload-page">重新连接</button></div>`;
+});
+function canRefreshView() {
+  return !pendingWrites && !$('#modal-root')?.children?.length && !$('#repro-form')
+    && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName);
+}
+function renderAfterRefresh() {
+  const position = window.scrollY;
+  const details = workspaceRoute(ui.page) ? [...document.querySelectorAll('#main-content details')].map(node => node.open) : [];
+  render();
+  document.querySelectorAll('#main-content details').forEach((node, index) => { if (details[index]) node.open = true; });
+  window.scrollTo(0, position);
 }
 
 async function refreshWorkspace() {
-  if (workspaceBusy || !store || !project() || staticMode && !companion.enabled) return;
+  if (workspaceBusy || staticMode && (!companion.enabled || connectionIssue === 'auth')) return;
   const session = companion;
+  const previous = store, generation = writeGeneration;
+  const current = () => session === companion && store === previous && generation === writeGeneration;
   workspaceBusy = true;
   try {
-    if(serviceOffline && !store) { location.reload(); return; }
-    const id = project().id, result = await api('workspace?projectId=' + encodeURIComponent(id));
-    if (project()?.id !== id || staticMode && session !== companion) return;
-    serviceOffline=false;
-    if (staticMode && connectionError) companionStatus('');
-    syncStatus(result.sync?.pending ? `${result.sync.pending} 个接入请求正在重试${result.sync.events.find(e=>e.status==='pending' && e.error)?'，请核对项目或来源设置':''}` : '');
-    if (result.revision >= store.revision) {
-      project().subtasks = result.subtasks;
+    if (staticMode && (!store || connectionIssue)) {
+      const { state, monitor, aliases } = await readCompanionWorkspace(session, 4500);
+      if (current() && (!previous || canRefreshView())) {
+        store = state;
+        monitoring = monitor;
+        configureMonitorAliases(aliases);
+        companionStatus('');
+        renderAfterRefresh();
+      }
+      return;
+    }
+    if (!store) {
+      await api('health');
+      location.reload();
+      return;
+    }
+    const id = project()?.id;
+    const result = id ? await api(workspacePath(id)).catch(error => {
+      if (error.status !== 404) throw error;
+      return null;
+    }) : null;
+    if (!current() || staticMode && connectionIssue) return;
+    serviceOffline = false;
+    if (result) {
+      const pending = result.sync?.pending;
+      syncStatus(pending ? `${pending} 个接入请求正在重试${result.sync.events.some(e => e.status === 'pending' && e.error) ? '，请核对项目或来源设置' : ''}` : '');
+      if (result.monitor) monitoring = result.monitor;
+    } else syncStatus();
+    if (!canRefreshView()) return;
+    if (!result || result.revision > store.revision) {
+      const latest = await api('state');
+      if (current() && canRefreshView() && latest.revision > store.revision) {
+        store = latest;
+        renderAfterRefresh();
+      }
+      return;
+    }
+    if (result.revision === store.revision) {
+      if (Array.isArray(result.subtasks)) project().subtasks = result.subtasks;
       if (result.metricProfile) project().metricProfile = result.metricProfile;
     }
-    monitoring = result.monitor;
-    if (ui.page === 'reproduction' && result.revision > store.revision && !reproductionView().editor &&
-        !reproductionView().pending && !$('#modal-root').children.length) {
-      const latest = await api('state');
-      if (ui.page === 'reproduction' && project()?.id === id && latest.activeProjectId === id &&
-          latest.revision > store.revision && !reproductionView().editor && !reproductionView().pending && !$('#modal-root').children.length) {
-        store = latest;
-        render();
-      }
+    if (workspaceRoute(ui.page)) renderAfterRefresh();
+  } catch (error) {
+    if (session !== companion) return;
+    if (staticMode) {
+      if (error.bridge || !store || connectionIssue) companionStatus(error.bridge || 'offline');
+      return;
     }
-    if (workspaceRoute(ui.page) && !$('#modal-root').children.length) {
-      const position = window.scrollY;
-      const opened = [...document.querySelectorAll('#main-content details')].map((el,i)=>el.open?i:-1).filter(i=>i>=0);
-      render(); document.querySelectorAll('#main-content details').forEach((el,i)=>{el.open=opened.includes(i);}); window.scrollTo(0,position);
-    }
-  } catch {
-    if (staticMode) return;
-    serviceOffline=true;
+    serviceOffline = true;
     syncStatus('本机服务暂时断开，正在自动重连；当前显示上次读取的记录。');
   } finally { workspaceBusy = false; }
 }
+
+try {
+  const page = pageFromHash();
+  if (validPage(page)) ui.page = page;
+  if (staticMode && companion.enabled) {
+    await refreshWorkspace();
+  } else {
+    const next = await api('state');
+    const active = next.projects.find(p => p.id === next.activeProjectId) || next.projects[0];
+    if (active) monitoring = (await api(workspacePath(active.id))).monitor;
+    if (!staticMode) await refreshMonitorAliases();
+    store = next;
+    render();
+  }
+} catch (error) {
+  $('#app').innerHTML = `<main class="boot">${icon('info')}<h2>无法打开本地工作台</h2><p>${esc(friendlyError(error))}</p><p>请重新启动研迹，再刷新此页。</p><button class="button secondary" data-action="reload-page">重新连接</button></main>`;
+}
 setInterval(refreshWorkspace, 5000);
-// Boot failures also recover when the supervisor brings the HTTP service back.
-setInterval(async()=>{
-  if(store || staticMode)return;
-  try { await api('health'); location.reload(); } catch {}
-},5000);

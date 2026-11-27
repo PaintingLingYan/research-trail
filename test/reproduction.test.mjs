@@ -329,3 +329,38 @@ test('recorded result has its own label and fields support percentage entry and 
   assert.doesNotMatch(markup, /实测 81\.07%|rp-recorded-source/);
   assert.match(markup, /0\/1 未开始/);
 });
+
+test('partial and running measurements keep their deltas without counting towards alignment', () => {
+  const state = seed(), project = state.projects[0];
+  save(state);
+  update(state, 'target', { name: 'Table 1 · 分阶段取得指标', metric: 'auc', paperValue: .7057, variantId: 'base' });
+  const snapshot = project.snapshots.find(s => s.variantId === 'base');
+  const folds = snapshot.folds.map(fold => ({ ...fold, metrics: { ...fold.metrics, auc: .7212 } }));
+  snapshot.folds = folds.slice(0, 2);
+  const record = paper(state), target = record.targets[0];
+  record.tolerance = 2;
+  const run = project.runs.find(r => r.variantId === 'base');
+  run.state = 'ended';
+  const result = targetOutcome(project, record, target);
+  assert.equal(result.status, 'work');
+  assert.equal(result.partial, true);
+  assert.equal(result.sourceKind, 'variant');
+  assert.ok(result.favorable);
+  assert.equal(formatTargetDelta(result.delta, 'percent'), '+1.55 百分点');
+  let html = renderReproduction(project);
+  assert.match(html, /<progress class="rp-meter" value="0" max="1" aria-label="已对齐 0 \/ 1"/);
+  assert.match(html, /class="rp-delta ">\+1\.55 百分点/);
+  assert.match(html, /class="rp-badge rp-work">阶段结果/);
+  record.tolerance = 1;
+  assert.equal(targetOutcome(project, record, target).status, 'work');
+  snapshot.folds = folds;
+  run.state = 'running';
+  assert.equal(targetOutcome(project, record, target).status, 'work');
+  html = renderReproduction(project);
+  assert.match(html, /class="rp-badge rp-work">复现中/);
+  assert.doesNotMatch(html, /class="rp-badge rp-work">阶段结果/);
+  run.state = 'ended';
+  assert.equal(targetOutcome(project, record, target).status, 'bad');
+  record.tolerance = 2;
+  assert.match(renderReproduction(project), /<progress class="rp-meter" value="1" max="1"/);
+});

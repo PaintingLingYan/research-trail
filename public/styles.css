@@ -506,6 +506,9 @@ input[type=checkbox] { accent-color: #ad83ca; }
 .help-body > div > span { font-size: clamp(1.0625rem, calc(0.98214rem + 0.17857vw), 1.25rem); font-family: Consolas, monospace; color: #c2a3da; }
 .help-body h3 { font-size: clamp(0.875rem, calc(0.79464rem + 0.17857vw), 1.0625rem); font-weight: 500; color: #a17aba; }
 .help-body p { font-size: clamp(0.75rem, calc(0.66964rem + 0.17857vw), 0.9375rem); color: #b493cd; line-height: 1.9; margin-top: 6px; }
+.help-steps { margin: 6px 0 0; padding-left: 18px; color: #a07bb3; font-size: clamp(0.875rem, calc(0.79464rem + 0.17857vw), 1.0625rem); line-height: 1.85; display: grid; gap: 4px; }
+.help-steps a { color: #7561b4; text-decoration: underline; text-underline-offset: 2px; }
+.help-steps code { font-size: 0.9em; padding: 1px 5px; border-radius: 4px; background: #f5effa; color: #5b437a; }
 .help-shortcuts { border-top: 1px solid #ecdaf8; padding-top: 16px; color: #bc9bd2; font-size: clamp(0.75rem, calc(0.66964rem + 0.17857vw), 0.9375rem); }
 .help-shortcuts kbd { margin: 0 5px 0 10px; }
 .help-shortcuts kbd:first-child { margin-left: 0; }

@@ -103,6 +103,15 @@ export function markdownReport(project, c, notes = []) {
   const configKeys = [...new Set([...Object.keys(c.left.config), ...Object.keys(c.right.config)])]
     .filter(key => JSON.stringify(c.left.config[key]) !== JSON.stringify(c.right.config[key]));
   const runIds = new Set([c.a?.runId, c.b?.runId, ...(c.a?.folds || []).map(f => f.sourceRunId), ...(c.b?.folds || []).map(f => f.sourceRunId)].filter(Boolean));
+  const judgments = notes.filter(n => n.projectId === project.id && (n.variantId === c.left.id || n.variantId === c.right.id));
+  const byId = new Map(judgments.map(note => [note.id, note]));
+  const revisions = new Map();
+  for (const note of judgments) {
+    const original = note.revisesId && byId.get(note.revisesId);
+    if (!original || original.variantId !== note.variantId || original === note) continue;
+    if (!revisions.has(original.id)) revisions.set(original.id, []);
+    revisions.get(original.id).push(note);
+  }
   return [
     `# ${project.name} · 方案对比`, '',
     project.demo ? '> 演示数据：全部指标、代码和路径均为虚构，不代表真实科研结果。' : '> 基于已导入记录；未重新连接服务器核验。',
@@ -137,8 +146,14 @@ export function markdownReport(project, c, notes = []) {
     ...[c.a, c.b].filter(Boolean).flatMap(s => s.folds.map(f =>
       `- 快照 ${s.id} · 第 ${f.id} 折：运行 ${f.sourceRunId || s.runId || '未知'}；${f.sourcePath || '路径未记录'}`)),
     '', '## 研究者判断', '',
-    ...notes.filter(n => n.projectId === project.id && (n.variantId === c.left.id || n.variantId === c.right.id))
-      .map(n => `- ${n.createdAt} · ${n.body.replaceAll('\n', '\n  ')}（依据快照：${n.snapshotIds.join('、') || '未绑定'}）`),
+    ...judgments.map(note => {
+      const replacements = revisions.get(note.id);
+      const original = note.revisesId && byId.get(note.revisesId);
+      const label = replacements ? '【修订前判断（已修订）】' : '【当前判断】';
+      const replaced = replacements ? `（被 ${replacements.map(n => n.createdAt).join('、')} 的判断替代）` : '';
+      const replaces = original?.variantId === note.variantId && original !== note ? `（修订自 ${original.createdAt} 的判断）` : '';
+      return `- ${label} ${note.createdAt}${replaces}${replaced} · ${note.body.replaceAll('\n', '\n  ')}（依据快照：${note.snapshotIds.join('、') || '未绑定'}）`;
+    }),
     '', '## 限制', '', '- 未记录或未核对的信息保持未知。多变量变化不能解释为单一模块的贡献。',
     '- 方差、显著性和医学有效性没有经过本工具推断。', '',
   ].join('\n');

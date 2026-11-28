@@ -1,6 +1,6 @@
 {
   "name": "research-trail",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "本地科研实验演化与对比工作台",

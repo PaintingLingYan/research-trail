@@ -97,7 +97,7 @@ test('server handler enforces allowlist, PNA preflight, token checks, and local-
   assert.equal((await call('/api/companion/rotate', { method: 'OPTIONS', headers: authorized })).status, 403);
   assert.equal((await call('/api/state', {headers:{origin:page}})).status, 401);
   assert.deepEqual((await call('/api/health', { headers: { origin: page } })).body,
-    { application: 'research-trail', version: '0.1.1', companion: true, authenticated: false });
+    { application: 'research-trail', version: '0.1.2', companion: true, authenticated: false });
   assert.equal((await call('/api/health', { headers: authorized })).body.authenticated, true);
   const local = await call('/api/state', {headers:{origin:'http://127.0.0.1:4317'}});
   assert.equal(local.status, 200);

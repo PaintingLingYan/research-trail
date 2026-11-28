@@ -129,7 +129,7 @@ export async function createServer(options = {}) {
         if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
         const authenticated = validateCompanionToken(config, req.headers['x-research-trail-token']);
         if (req.method === 'GET' && url.pathname === '/api/health') {
-          return json(res, 200, { application: 'research-trail', version: '0.1.1', companion: true, authenticated });
+          return json(res, 200, { application: 'research-trail', version: '0.1.2', companion: true, authenticated });
         }
         if (!authenticated) return json(res, 401, { error: '配对口令无效或已更新，请在本机研迹重新复制。' });
       }
@@ -138,7 +138,7 @@ export async function createServer(options = {}) {
       if (req.method === 'POST' && url.pathname === '/api/companion/rotate') return json(res, 200, await rotateCompanionToken(dataDir));
       if (req.method === 'GET' && url.pathname === '/api/monitor/aliases') return json(res, 200, refreshSSHAliases());
       if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, {
-        application: 'research-trail', version: '0.1.1', instanceId, pid: process.pid,
+        application: 'research-trail', version: '0.1.2', instanceId, pid: process.pid,
         serviceSession:process.env.RESEARCH_SERVICE_SESSION || null,
         supervisorPid:Number(process.env.RESEARCH_SUPERVISOR_PID) || null,
       });

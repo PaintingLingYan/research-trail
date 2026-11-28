@@ -364,3 +364,41 @@ test('partial and running measurements keep their deltas without counting toward
   record.tolerance = 2;
   assert.match(renderReproduction(project), /<progress class="rp-meter" value="1" max="1"/);
 });
+
+test('fold-mean alignment uses actual per-metric coverage and leaves independent aggregates intact', () => {
+  const state = seed(), p = state.projects[0];
+  save(state);
+  update(state, 'target', { name: 'Table 1 · AUC', metric: 'auc', paperValue: .763, variantId: 'base' });
+  const record = paper(state), target = record.targets[0];
+  const snapshot = p.snapshots.find(s => s.variantId === 'base');
+  snapshot.folds = snapshot.folds.map((fold, i) => ({ ...fold, metrics: i ? { acc: .7 } : { auc: .763 } }));
+  const outcome = () => targetOutcome(p, record, target);
+  assert.deepEqual(outcome().measurement, { value: .763, aggregation: 'fold_mean', observedFolds: 1, expectedFolds: 5 });
+  assert.equal(outcome().status, 'work');
+  let html = renderReproduction(p);
+  assert.match(html, /实测 76\.30% · AUC 1\/5 折/);
+  assert.match(html, /rp-work">阶段结果/);
+  assert.match(html, /<progress class="rp-meter" value="0" max="1"/);
+  for (const aggregation of ['overall', 'pooled', 'unknown']) {
+    snapshot.measurements = [{ key: 'auc', aggregation, value: .763, unit: 'ratio' }];
+    if (aggregation === 'unknown') p.metricProfile = { rules: [{ key: 'auc', aggregation, unit: 'ratio' }] };
+    assert.equal(outcome().status, 'good');
+    assert.deepEqual(outcome().measurement, { value: .763, aggregation });
+  }
+  delete p.metricProfile;
+  snapshot.measurements = [{ key: 'auc', aggregation: 'overall', value: .763, unit: 'ratio' }];
+  const folds = snapshot.folds;
+  snapshot.folds = folds.slice(0, 1);
+  assert.equal(outcome().status, 'work');
+  snapshot.folds = [];
+  snapshot.expectedFolds = 0;
+  assert.equal(outcome().status, 'good');
+  snapshot.measurements = [];
+  snapshot.expectedFolds = 5;
+  snapshot.folds = folds.map(fold => ({ ...fold, metrics: { auc: .763 } }));
+  assert.equal(outcome().status, 'good');
+  assert.equal(outcome().measurement.observedFolds, 5);
+  html = renderReproduction(p);
+  assert.match(html, /实测 76\.30% · 5\/5 折/);
+  assert.match(html, /<progress class="rp-meter" value="1" max="1"/);
+});

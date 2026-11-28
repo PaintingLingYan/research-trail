@@ -1,5 +1,5 @@
 import { icon } from './icons.js';
-import { browserApi, resetDemoState } from './browser-engine.js';
+import { browserApi, resetDemoState, STATIC_STATE_KEY } from './browser-engine.js';
 import { activeReproduction, renderReproduction, renderTemplatePreview, targetFormValues } from './reproduction.js';
 import { CHECK_STATES, metricUnit, reproductionPapers, targetGroup } from './reproduction-domain.js';
 import { comparison, comparisonMetricRows, comparisonMetricText, latestSnapshot, fmtTime, markdownReport } from './domain.js';
@@ -16,6 +16,7 @@ import {addDetectedMonitors, MONITOR_ALIASES, configureMonitorAliases} from './m
 let monitorSetupDefinitions=[];
 let monitoring = {sources:{}}, workspaceBusy = false;
 let serviceOffline = false, pendingWrites = 0, writeGeneration = 0;
+let standaloneRefreshPending = false;
 function syncStatus(text='') {
   const node=document.querySelector('#sync-status');
   if(!node)return;
@@ -529,6 +530,7 @@ function render() {
       Object.entries(active.dataset).every(([key, value]) => key === 'reproGroupOpen' || button.dataset[key] === value));
     target?.focus({ preventScroll: true });
   }
+  if (standaloneRefreshPending) queueMicrotask(refreshStandalone);
 }
 function navigate(page) {
   closeModal();
@@ -547,6 +549,7 @@ function closeModal() {
   $('#modal-root').innerHTML = '';
   document.body.classList.remove('modal-open');
   if (focusBeforeModal?.isConnected) focusBeforeModal.focus();
+  if (standaloneRefreshPending) queueMicrotask(refreshStandalone);
 }
 const modalHead = (eyebrow, title, subtitle = '') => `<div class="modal-head"><div><h2>${title}</h2>${subtitle ? `<p>${subtitle}</p>` : ''}</div><button class="icon-button" data-action="close" aria-label="关闭">${icon('x')}</button></div>`;
 function detail(id) {
@@ -605,11 +608,17 @@ function addNote(revisesId = '') {
       <p id="note-error" class="form-error" role="alert"></p></div><div class="modal-footer"><button class="button secondary" type="button" data-action="close">取消</button><button class="button primary" type="submit">${icon('check')}保存${previous ? '修订' : '记录'}</button></div></form>`);
 }
 function importModal() {
-  showModal(`${modalHead('', '导入实验')}<div class="modal-body import-choices"><button data-action="auto-import"><span>${icon('search')}</span><strong>自动识别</strong><p>发现任务区的新运行和 Skill 候选包</p></button><button data-action="manual-import"><span>${icon('upload')}</span><strong>手动导入</strong><p>选择 JSON 实验包和结果图</p></button></div>`);
+  showModal(`${modalHead('', '导入实验')}<div class="modal-body import-choices"><button data-action="auto-import"><span>${icon('search')}</span><strong>自动识别${staticMode && !companion.enabled ? badge('需本机助手', 'neutral') : ''}</strong><p>发现任务区的新运行和 Skill 候选包</p></button><button data-action="manual-import"><span>${icon('upload')}</span><strong>手动导入</strong><p>选择 JSON 实验包和结果图</p></button></div>`);
 }
 let autoScanGeneration=0;
 async function autoImportModal() {
-  const generation=++autoScanGeneration;
+  const generation = ++autoScanGeneration;
+  if (staticMode && !companion.enabled) {
+    showModal(`${modalHead('', '自动识别')}<div class="modal-body"><p>自动识别需连接本机助手。你也可以手动上传 JSON 实验包。</p></div>
+      <div class="modal-footer auto-import-actions"><button class="button secondary" data-action="companion-settings">连接本地助手</button>
+      <button class="button primary" data-action="manual-import">改用手动导入</button></div>`);
+    return;
+  }
   showModal(`${modalHead('', '自动识别')}<div class="modal-body"><div class="row-between"><p class="muted">只读发现运行记录，选择后添加。</p><button class="button secondary add-source-button" data-action="discovery-source">${icon('plus')} 添加来源</button></div><div id="discovery-results" aria-live="polite"><p class="pad muted">正在识别…</p></div></div><div class="modal-footer"><button class="button secondary" data-action="close">关闭</button><button class="button secondary" data-action="auto-import">重新识别</button></div>`);
   try {
     const result=await api('discovery');
@@ -931,7 +940,7 @@ async function handleAction(button) {
       acceptMode(demo, { sources: {} });
       return;
     }
-    if (staticMode && !companion.enabled && ['auto-import','discovery-source','monitor-settings','refresh-monitor','monitor-record'].includes(action)) {
+    if (staticMode && !companion.enabled && ['discovery-source','monitor-settings','refresh-monitor','monitor-record'].includes(action)) {
       toast('实时 SSH 监控与自动识别需连接本地助手。');
       await companionModal(); return;
     }
@@ -1064,7 +1073,7 @@ async function handleAction(button) {
     }
     else if (action === 'import') importModal();
     else if (action === 'manual-import') {autoScanGeneration++;manualImportModal();}
-    else if (action === 'auto-import') autoImportModal();
+    else if (action === 'auto-import') await autoImportModal();
     else if (action === 'discovery-source') { await refreshMonitorAliases(); discoverySourceModal(); }
     else if (action === 'add-discovered') {
       button.disabled=true;
@@ -1312,8 +1321,27 @@ function renderAfterRefresh() {
   window.scrollTo(0, position);
 }
 
+async function refreshStandalone() {
+  if (!standaloneRefreshPending || !store || !staticMode || companion.enabled || !canRefreshView()) return;
+  const session = companion, generation = writeGeneration;
+  const next = await browserApi('state');
+  if (!standaloneRefreshPending || session !== companion || generation !== writeGeneration || !canRefreshView()) return;
+  standaloneRefreshPending = false;
+  store = next;
+  renderAfterRefresh();
+}
+window.addEventListener('storage', event => {
+  if (!staticMode || companion.enabled || event.key !== STATIC_STATE_KEY) return;
+  standaloneRefreshPending = true;
+  return refreshStandalone();
+});
+document.addEventListener('focusout', () => {
+  if (standaloneRefreshPending) setTimeout(refreshStandalone, 0);
+});
+
 async function refreshWorkspace() {
-  if (workspaceBusy || staticMode && (!companion.enabled || connectionIssue === 'auth')) return;
+  if (staticMode && !companion.enabled) return refreshStandalone();
+  if (workspaceBusy || staticMode && connectionIssue === 'auth') return;
   const session = companion;
   const previous = store, generation = writeGeneration;
   const current = () => session === companion && store === previous && generation === writeGeneration;

@@ -124,14 +124,13 @@ function targetMeasurement(project, snapshot, target) {
   const rules = (project.metricProfile?.rules || []).filter(rule => rule.key === metric);
   const explicit = (snapshot.measurements || []).filter(row => row.key === metric);
   const summary = snapshot.summaryMetrics?.[metric];
-  const folds = snapshot.folds || [];
+  const observed = (snapshot.folds || []).filter(fold => Number.isFinite(fold.metrics?.[metric]));
   const convert = row => row && numericMeasurement(row.value, row.unit,
     unit === 'percent' ? 'ratio' : (rules.find(rule => rule.aggregation === row.aggregation)?.unit ?? row.unit));
   function choose(aggregation) {
     const scoped = explicit.filter(row => row.aggregation === aggregation);
     if (scoped.length) return convert(scoped.find(row => !row.scope) || (scoped.length === 1 ? scoped[0] : null));
     if (aggregation === 'fold_mean') {
-      const observed = folds.filter(f => Number.isFinite(f.metrics?.[metric]));
       if (new Set(observed.map(f => f.aggregations?.[metric] || '')).size > 1) return null;
       const mean = stats(observed, metric)?.mean;
       return convert(legacyMeasurement(metric, mean, aggregation));
@@ -139,14 +138,12 @@ function targetMeasurement(project, snapshot, target) {
     return summary && aggregationOf(summary.aggregation) === aggregation
       ? convert(legacyMeasurement(metric, summary.value, aggregation)) : null;
   }
-  const order = rules.length ? rules.map(rule => rule.aggregation) : ['pooled', 'overall', 'fold_mean'];
+  const order = rules.length ? rules.map(rule => rule.aggregation) : ['pooled', 'overall', 'fold_mean', 'unknown'];
   for (const aggregation of order) {
     const value = choose(aggregation);
-    if (Number.isFinite(value)) return { value, aggregation };
-  }
-  if (!rules.length && summary && aggregationOf(summary.aggregation) === 'unknown') {
-    const value = convert(legacyMeasurement(metric, summary.value, 'unknown'));
-    if (Number.isFinite(value)) return { value, aggregation: 'unknown' };
+    if (Number.isFinite(value)) return aggregation === 'fold_mean'
+      ? { value, aggregation, observedFolds: observed.length, expectedFolds: snapshot.expectedFolds }
+      : { value, aggregation };
   }
   return null;
 }
@@ -155,7 +152,9 @@ export function targetOutcome(project, paper, target) {
   const variant = project.variants.find(v => v.id === target.variantId);
   const snapshot = variant && latestSnapshot(project, variant.id);
   const fromVariant = targetMeasurement(project, snapshot, target);
-  const partial = Boolean(snapshot && snapshot.expectedFolds > 0 && snapshot.folds.length < snapshot.expectedFolds);
+  const metricPartial = Boolean(fromVariant?.expectedFolds > 0 && Number.isInteger(fromVariant.observedFolds) && fromVariant.observedFolds < fromVariant.expectedFolds);
+  const snapshotPartial = Boolean(snapshot && snapshot.expectedFolds > 0 && snapshot.folds.length < snapshot.expectedFolds);
+  const partial = metricPartial || snapshotPartial;
   const running = Boolean(variant && project.runs.some(run => run.variantId === variant.id && run.state === 'running'));
   const measurement = fromVariant || (Number.isFinite(target.measuredValue)
     ? { value: target.measuredValue, aggregation: 'recorded' } : null);

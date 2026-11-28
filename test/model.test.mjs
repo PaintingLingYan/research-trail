@@ -319,3 +319,24 @@ test('result images accept local raster snapshots and reject external or active 
   input.project.snapshots[0].images[0].dataUrl = 'data:image/svg+xml;base64,PHN2Zz4=';
   assert.throws(() => validateBundle(input), /结果图仅支持/);
 });
+
+test('Markdown reports current judgments and direct revision history with intact evidence', () => {
+  const p = validateBundle(demoBundle()), c = comparison(p, 'context', 'pretrain');
+  const add = (id, date, body, revisesId, options = {}) => ({
+    id, projectId: p.id, variantId: c.left.id, createdAt: '2026-11-' + date + 'T08:00:00Z',
+    body, snapshotIds: ['evidence-' + id], revisesId, ...options,
+  });
+  const notes = [
+    add('latest', '28', '最终判断\n保留第二行', 'middle'),
+    add('first', '24', '最初判断'),
+    add('middle', '26', '中间判断', 'first'),
+    add('parallel', '27', '独立判断'),
+    add('foreign', '29', '无关内容', 'latest', { projectId: 'another' }),
+  ];
+  const text = markdownReport(p, c, notes);
+  assert.match(text, /【当前判断】 2026-11-28T08:00:00Z（修订自 2026-11-26T08:00:00Z 的判断） · 最终判断\n  保留第二行（依据快照：evidence-latest）/);
+  assert.match(text, /【修订前判断（已修订）】 2026-11-24T08:00:00Z（被 2026-11-26T08:00:00Z 的判断替代） · 最初判断（依据快照：evidence-first）/);
+  assert.match(text, /【修订前判断（已修订）】 2026-11-26T08:00:00Z（修订自 2026-11-24T08:00:00Z 的判断）（被 2026-11-28T08:00:00Z 的判断替代） · 中间判断/);
+  assert.match(text, /【当前判断】 2026-11-27T08:00:00Z · 独立判断/);
+  assert.doesNotMatch(text, /无关内容/);
+});

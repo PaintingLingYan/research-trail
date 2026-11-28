@@ -113,8 +113,10 @@ function renderTarget(project, target, outcome, selected, view, labels) {
     title="${esc(target.note.length > 55 ? target.note.slice(0, 55) + '…' : target.note)}"`, 'text-button rp-detail-toggle') : '';
   const name = button('target', esc(shortName), `title="${esc(target.name)}" data-value="${esc(target.id)}" aria-pressed="${selected}"`, 'rp-target-name');
   const recorded = sourceKind === 'recorded';
-  const value = measurement ? `实测 ${formatTargetValue(measurement.value, target.unit)}${recorded ? '' : ' · ' + completeness(snapshot)}` :
-    variant ? completeness(snapshot) : '';
+  const distinctFoldCount = measurement?.expectedFolds > 0 && Number.isInteger(measurement.observedFolds)
+    && measurement.observedFolds !== snapshot?.folds?.length;
+  const coverage = distinctFoldCount ? `${label} ${measurement.observedFolds}/${measurement.expectedFolds} 折` : completeness(snapshot);
+  const value = measurement ? `实测 ${formatTargetValue(measurement.value, target.unit)}${recorded ? '' : ' · ' + coverage}` : variant ? coverage : '';
   const binding = `<label class="rp-bind"><select data-repro-bind="${esc(target.id)}" data-id="${esc(target.id)}"
     aria-label="绑定方案：${esc(target.name)}">${variantOptions(project, target.variantId)}</select></label>${value ?
     `<small class="rp-note" title="${esc(metricAggregations[measurement?.aggregation] || '')}">${esc(value)}</small>` : ''}${recorded ?

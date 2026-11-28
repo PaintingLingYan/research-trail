@@ -139,17 +139,41 @@ test('compact layout keeps the project crumb, badges and diagram tools within th
   assert.match(css, /@media \(max-width: 540px\) \{\s*\.engine-label-full \{ display: none; \}\s*\.engine-label-short \{ display: inline; \}/);
 });
 
-test('secondary text and the pair annotations use a palette meeting 4.5:1 on light surfaces', () => {
+test('academic blue and white text pairs meet 4.5:1 in the sidebar and workspace', () => {
   const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
   const luminance = hex => hex.match(/../g).map(pair => parseInt(pair, 16) / 255)
     .map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4)
     .reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0);
-  for (const token of ['muted', 'green', 'amber', 'red']) {
-    const color = css.match(new RegExp('--' + token + ': #([a-f0-9]{6});'))[1];
-    for (const surface of ['ffffff', 'f7f8fa', 'f6f1fa', 'fdfbff']) {
-      assert.ok((luminance(surface) + .05) / (luminance(color) + .05) >= 4.5, token + ' on #' + surface);
-    }
+  const color = token => css.match(new RegExp('--' + token + ': #([a-f0-9]{6});'))[1];
+  const readable = (a, b) => {
+    const [darker, lighter] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+    assert.ok((lighter + .05) / (darker + .05) >= 4.5, '#' + a + ' on #' + b);
+  };
+  for (const token of ['ink', 'muted', 'green', 'amber', 'red', 'control', 'candidate', 'accent-strong']) {
+    for (const surface of ['surface', 'bg', 'accent-soft']) readable(color(token), color(surface));
   }
+  readable('ffffff', color('accent'));
+  readable('ffffff', color('red'));
+  assert.match(css, /\.completion-badge\s*\{[^}]*background:\s*var\(--red\);\s*color:\s*#fff/);
+  readable(color('accent-strong'), 'dfecff');
+  readable(color('accent-strong'), 'e9f2fe');
+  readable('365477', 'e8f1ff');
+  for (const fg of ['162744', '4d6280', '314663']) readable(fg, 'eff5fe');
+  assert.match(css, /\.sidebar\s*\{[^}]*linear-gradient\(180deg, #eff5fe 0%, #f6faff 60%, #ffffff 100%\)[^}]*color: #314663/);
+  assert.match(css, /\.nav-item\.active\s*\{\s*color: var\(--accent-strong\); background: #dfecff;/);
+  assert.match(css, /\.nav-item em\s*\{[^}]*background: #e8f1ff;[^}]*color: #365477/);
+  assert.match(css, /\.fold-key-a\s*\{[^}]*color: var\(--control\)/);
+  assert.match(css, /\.fold-key-b\s*\{[^}]*color: var\(--candidate\)/);
   assert.match(css, /\.breadcrumb-home\s*\{[^}]*color:\s*var\(--muted\)/);
   assert.match(css, /\.fold-pair\s*\{[^}]*fill:\s*var\(--muted\)/);
+});
+
+test('the single-column comparison prioritizes results and wide screens keep the split workbench', () => {
+  const css = readFileSync(new URL('../public/styles.css', import.meta.url), 'utf8');
+  assert.match(css, /@media \(max-width: 900px\) \{ \.comparison-workbench \.compare-right \{ order: -1; \} \}/);
+  assert.match(css, /@media \(min-width: 1280px\) \{\s*\.comparison-workbench \{ grid-template-columns: minmax\(0, 42fr\) minmax\(0, 58fr\)/);
+  const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const favicon = readFileSync(new URL('../public/favicon.svg', import.meta.url), 'utf8');
+  assert.match(index, /name="theme-color" content="#eff5fe"/);
+  assert.match(favicon, /fill="#2563eb"/);
 });

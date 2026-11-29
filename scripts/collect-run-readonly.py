@@ -65,6 +65,15 @@ def collect_run(root, model=None, model_state=None):
     if model:
         out.update(name=model,run=str(root / 'results' / model),parent_run=str(root),model=model)
     out["exit_code"] = status.get("exit_code")
+    if out["exit_code"] is None:
+        try:
+            exit_txt = (root / 'logs' / 'exit_code.txt').read_text().strip()
+            if re.fullmatch(r'-?\d+', exit_txt):
+                out["exit_code"] = int(exit_txt)
+                if out["exit_code"] != 0:
+                    out["state"] = "failed"
+        except OSError:
+            pass
     exit_record = read(root / 'results' / (model+'_training_exit.json')) if model else {}
     if isinstance(exit_record.get('exit_code'),int):
         out['exit_code']=exit_record['exit_code']
@@ -80,11 +89,19 @@ def collect_run(root, model=None, model_state=None):
             summary_path=nested[0];summary=read(summary_path)
     summary_state = normalized_state(summary.get('status') or summary.get('verification_status'))
     if summary_state in ('results_available','completed','completed_verified') and out['state'] not in ('failed','interrupted') and out['exit_code'] in (None,0):
-        out['state']=summary_state
+        out['state']='completed_verified' if summary_state=='completed' and out['exit_code']==0 else summary_state
+        if out['state']=='completed_verified':
+            out['verified']=True
         out['status_updated']=summary.get('time') or summary.get('end') or stamp(summary_path.stat().st_mtime)
+        if not out['status_source'] and summary_path:
+            out['status_source']=str(summary_path)
         if isinstance(summary.get('folds'),int):
             out['completed_folds']=summary['folds']
             out['total_folds']=summary['folds']
+        elif isinstance(summary.get('completed_folds'),list) and summary['completed_folds']:
+            out['completed_folds']=len(summary['completed_folds'])
+            fold_count = summary.get('fold_count')
+            out['total_folds']=fold_count if isinstance(fold_count,int) and fold_count>=len(summary['completed_folds']) else len(summary['completed_folds'])
     if isinstance(summary.get("best_epoch"), int):
         out["best_epoch"] = summary["best_epoch"]
     for key in ("prepared", "total_cases", "completed_folds", "total_folds", "verified_bytes", "expected_bytes", "verified_files", "expected_files"):
@@ -106,7 +123,7 @@ def collect_run(root, model=None, model_state=None):
     if processes:
         out["pid_alive"] = any(live and bound for live, bound in processes)
         out["process_confirmed"] = any(bound for _, bound in processes)
-    logs = [root / 'logs' / (model+'_training.log')] if model else [root / "logs" / n for n in ("driver.log", "train.log", "stdout.log",'pipeline.log','controller.log','bootstrap.log')]
+    logs = [root / 'logs' / (model+'_training.log')] if model else [root / "logs" / n for n in ("driver.log", "runner.log", "train.log", "stdout.log",'pipeline.log','controller.log','bootstrap.log')]
     if not model:
         logs += sorted((root / 'logs').glob('*_training.log'))[:32]
     logs = [p for p in logs if p.is_file()]

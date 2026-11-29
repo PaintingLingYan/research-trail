@@ -34,7 +34,7 @@ node scripts/launch.mjs
 
 ## 安装同步技能
 
-在解压或克隆的目录中运行 `node scripts/install-skill.mjs`。Windows 便携包可运行 `runtime\node.exe scripts/install-skill.mjs`。安装器自动生成本机路径绑定，重开 Codex 会话后可使用 `research-trail-sync`。
+Windows 便携包用户直接双击解压目录中的 `安装AI同步技能.bat` 即可一键安装（内置 Node.js，无需命令行）；macOS / Linux 用户可执行 `sh install-skill.sh`，也可在目录中运行 `node scripts/install-skill.mjs`。安装器会自动写入本机路径绑定，重开 AI 助手会话后即可使用 `research-trail-sync`。
 
 SSH 监控读取 `~/.ssh/config` 中的具体 `Host` 别名，也可用逗号分隔的 `RESEARCH_SSH_ALIASES` 指定。监控仅通过已有 SSH 配置读取授权运行目录，远端需提供 `python3`。
 

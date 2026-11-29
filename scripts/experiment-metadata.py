@@ -81,6 +81,23 @@ def experiment_metadata(root, summary=None, summary_path=None):
         metadata['metrics'] = metrics
         metadata['metric_source'] = str(summary_path) if summary_path else ''
         metadata['metric_aggregation'] = aggregation
+    elif isinstance(summary.get('models'), list) and summary['models']:
+        journal_metrics = []
+        for entry in summary['models'][:32]:
+            if not isinstance(entry, dict):
+                continue
+            scope = ' / '.join(str(entry.get(k) or '').strip() for k in ('model_type', 'task_name') if str(entry.get(k) or '').strip())
+            p = entry.get('pooled') if isinstance(entry.get('pooled'), dict) else {}
+            auc_val = p.get('auc_cal') if isinstance(p.get('auc_cal'), (int, float)) else p.get('auc_raw')
+            if isinstance(auc_val, (int, float)) and _metadata_math.isfinite(auc_val) and 0 <= auc_val <= 1:
+                journal_metrics.append({'name': 'AUC', 'metricKey': 'auc', 'value': float(auc_val), 'unit': 'ratio', 'aggregation': 'pooled', 'scope': scope})
+            fm_auc = entry.get('auc_cal_mean') if isinstance(entry.get('auc_cal_mean'), (int, float)) else entry.get('auc_raw_mean')
+            if isinstance(fm_auc, (int, float)) and _metadata_math.isfinite(fm_auc) and 0 <= fm_auc <= 1:
+                journal_metrics.append({'name': 'AUC', 'metricKey': 'auc', 'value': float(fm_auc), 'unit': 'ratio', 'aggregation': 'fold_mean', 'scope': scope})
+        if journal_metrics:
+            metadata['journalMetrics'] = journal_metrics
+            metadata['metric_source'] = str(summary_path) if summary_path else ''
+            metadata['metric_aggregation'] = '合并各折预测（Pooled）'
     metadata['pooled_metrics'] = pooled
     if isinstance(summary.get('best_epoch'),int):
         metadata['best_epoch'] = summary['best_epoch']
@@ -88,5 +105,5 @@ def experiment_metadata(root, summary=None, summary_path=None):
 
 
 def summary_candidates(root):
-    paths = [root / p for p in ('results/main/final_summary.json','results/final_summary.json','results/summary.json','results/fivefold_summary.json','summary.json','summary_5fold.json')]
+    paths = [root / p for p in ('results/main/final_summary.json','results/final_summary.json','results/summary.json','results/fivefold_summary.json','summary.json','summary_5fold.json','results/metrics.json')]
     return paths

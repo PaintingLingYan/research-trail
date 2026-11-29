@@ -127,7 +127,8 @@ export function headlineMetric(project) {
 
 function headlineMeasurement(snapshot, rule) {
   const explicit = (snapshot?.measurements || []).filter(m => m.key === rule.key && m.aggregation === rule.aggregation);
-  if (explicit.length) return explicit.find(m => !m.scope) || (explicit.length === 1 ? explicit[0] : null);
+  const unambiguous = explicit.find(m => !m.scope) || (explicit.length === 1 ? explicit[0] : null);
+  if (unambiguous) return unambiguous;
   if (rule.aggregation === 'fold_mean') {
     const result = stats(snapshot?.folds || [], rule.key);
     return result && { ...legacyMeasurement(rule.key, result.mean, rule.aggregation), foldAggregation: result.aggregation };

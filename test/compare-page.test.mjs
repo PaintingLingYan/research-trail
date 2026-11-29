@@ -175,5 +175,6 @@ test('the single-column comparison prioritizes results and wide screens keep the
   const index = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   const favicon = readFileSync(new URL('../public/favicon.svg', import.meta.url), 'utf8');
   assert.match(index, /name="theme-color" content="#eff5fe"/);
-  assert.match(favicon, /fill="#2563eb"/);
+  assert.match(favicon, /fill="#0f172a"/);
+  assert.match(css, /:root\[data-theme="purple-dark"\]/);
 });

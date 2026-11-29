@@ -289,11 +289,27 @@ function setDefaults() {
     if (ui[snapshotKey] && !p.snapshots.some(s => s.id === ui[snapshotKey] && s.variantId === ui[side])) ui[snapshotKey] = '';
   }
 }
+const themeKey = 'research-trail:theme:v1';
+const currentTheme = () => document.documentElement?.dataset?.theme === 'purple-dark' ? 'purple-dark' : 'blue-light';
+function applyTheme(theme) {
+  const next = theme === 'purple-dark' ? 'purple-dark' : 'blue-light';
+  if (document.documentElement?.dataset) {
+    if (next === 'purple-dark') document.documentElement.dataset.theme = 'purple-dark';
+    else delete document.documentElement.dataset.theme;
+  }
+  document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', next === 'purple-dark' ? '#222226' : '#eff5fe');
+  try { localStorage.setItem(themeKey, next); } catch {}
+}
+try {
+  if (localStorage.getItem(themeKey) === 'purple-dark') applyTheme('purple-dark');
+} catch {}
+
 function shell() {
   const p = project();
   if (!p) return `<div class="app-main empty-projects"><header class="topbar">研迹${modeButton()}</header><main id="main-content">${projectsPage()}</main></div>`;
   if (ui.page === 'map') return fullMap(p);
   const count = notesFor().filter(n => n.type === 'question').length;
+  const theme = currentTheme();
   return `<aside class="sidebar" aria-label="工作台侧栏">
     <a class="brand" href="#projects" aria-label="我的项目首页"><span class="brand-mark"><b></b><b></b><b></b></span><span>研迹<span class="brand-en">RESEARCH TRAIL</span></span></a>
     <button class="project-switch" data-action="projects"><span class="project-avatar">${icon('flask')}</span><span><strong>${esc(p.name)}</strong><small>${esc(projectCounts(p))}</small></span>${icon('down')}</button>
@@ -311,7 +327,7 @@ function shell() {
   </aside>
   <div class="app-main${ui.page === 'reproduction' ? ' reproduction-main' : ''}">
     <header class="topbar"><div class="breadcrumb"><a class="breadcrumb-home" href="#projects">我的项目</a>${icon('chevron')}<button class="breadcrumb-project" data-action="projects"><span>${esc(p.name)}</span>${icon('down')}</button><button class="icon-button" data-action="rename-project" data-id="${esc(p.id)}" aria-label="重命名项目" title="重命名项目">${icon('note')}</button>${p.demo ? badge('演示数据', 'amber') : ''}</div>
-      <div class="topbar-right">${modeButton()}<button class="icon-button" data-action="help" aria-label="打开使用指南">${icon('info')}</button></div>
+      <div class="topbar-right">${modeButton()}<button type="button" class="icon-button theme-toggle" data-action="set-theme" data-theme="${theme === 'purple-dark' ? 'blue-light' : 'purple-dark'}" aria-label="${theme === 'purple-dark' ? '切换为蓝白主题' : '切换为紫黑主题'}" title="${theme === 'purple-dark' ? '切换为蓝白主题' : '切换为紫黑主题'}">${icon(theme === 'purple-dark' ? 'sun' : 'moon')}</button><button class="icon-button" data-action="help" aria-label="打开使用指南">${icon('info')}</button></div>
     </header>
     <main id="main-content"${workspaceRoute(ui.page)?' class="workspace-content"':ui.page === 'compare'?' class="compare-content"':ui.page === 'reproduction'?' class="reproduction-content"':''}>
       ${ui.page === 'projects' ? projectsPage() : ui.page === 'overview' ? workspaceHome(p, monitoring) : ui.page.startsWith('group:') ? taskGroupPage(p, ui.page.slice(6), monitoring) : ui.page.startsWith('task:') ? subtaskPage(p, ui.page.slice(5), monitoring, {tab:ui.experimentTab,order:ui.archiveOrder}) : ui.page === 'experiments' ? experiments() : ui.page === 'compare' ? comparePage() : ui.page === 'reproduction' ? renderReproduction(p, reproductionView()) : notesPage()}
@@ -915,6 +931,71 @@ async function submitReproduction(form) {
 async function handleAction(button) {
   const action = button.dataset.action;
   try {
+    if (action === 'set-theme') {
+      applyTheme(button.dataset.theme);
+      render();
+      return;
+    }
+    if (action === 'import-monitor-run') {
+      const p = project(), task = p.subtasks.find(t => t.id === button.dataset.task);
+      if (!task) throw new Error('子任务不存在。');
+      const row = findTaskExperiment(task, monitoring?.sources || {}, p.runs, button.dataset.row);
+      if (!row) throw new Error('运行记录暂不可用，请刷新。');
+      const c = experimentContext(p, row), x = row.item;
+      const slug = (x.experimentCode || x.runId || x.run || c.name || 'run').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(-40) || 'run';
+      const variantId = `${p.id}-${slug.toLowerCase()}`;
+      const runId = `${variantId}-run`;
+      const snapshotId = `${variantId}-snap`;
+      const summaryMetrics = {};
+      for (const [k, v] of Object.entries(c.metrics || {})) {
+        if (Number.isFinite(v)) summaryMetrics[k] = { value: v, aggregation: c.aggregation || '监控结果' };
+      }
+      const totalFolds = Number.isInteger(x.total_folds) && x.total_folds > 0 ? x.total_folds : (Number.isInteger(x.completed_folds) && x.completed_folds > 0 ? x.completed_folds : 5);
+      const folds = Array.isArray(x.folds) ? x.folds.filter(f => f && f.metrics).map((f, i) => ({ id: 'fold-' + String(f.fold ?? i + 1), metrics: f.metrics })) : [];
+      const bundle = {
+        schemaVersion: 1,
+        targetProjectId: p.id,
+        preserveActiveProject: true,
+        project: {
+          id: p.id, name: p.name,
+          variants: [{
+            id: variantId,
+            code: x.experimentCode || (x.run?.split('/').at(-2)?.split('__')[0] || slug.slice(0, 18)),
+            name: c.name,
+            summary: c.notes?.[0]?.text || task.description || '从任务工作台已完成监控导入。',
+            parentId: null,
+            category: 'experiment',
+            createdAt: x.status_updated || x.observedAt || new Date().toISOString(),
+            changes: (c.notes || []).slice(0, 6).map(n => ({ area: n.label || '记录说明', before: '', after: n.text, reason: '来自运行记录', evidence: n.sourcePath || c.recordPath || '', kind: 'file' })),
+          }],
+          runs: [{
+            id: runId, variantId, name: (x.parent_run || x.run)?.split('/').at(-1) || c.name,
+            state: 'ended', server: row.source.server || '', path: c.runPath || '',
+            recordPath: c.recordPath || '', exitCode: x.exit_code ?? 0,
+            endedAt: x.status_updated || x.observedAt || new Date().toISOString(),
+          }],
+          snapshots: [{
+            id: snapshotId, variantId, runId,
+            label: c.aggregation || '已完成监控结果',
+            expectedFolds: totalFolds,
+            folds,
+            summaryMetrics,
+            measurements: c.measurements || [],
+            sourcePath: c.resultPath || c.runPath || '',
+            createdAt: x.status_updated || x.observedAt || new Date().toISOString(),
+          }],
+        },
+      };
+      button.disabled = true;
+      try {
+        const res = await api('import', bundle);
+        store = res.state;
+        closeModal();
+        toast(res.duplicate ? '该实验已在实验方案中' : '已导入到实验方案，可在方案对比中查看');
+        render();
+      } finally { button.disabled = false; }
+      return;
+    }
     if (action === 'companion-settings') { await companionModal(); return; }
     if (action === 'companion-retry') { await refreshWorkspace(); return; }
     if (action === 'companion-disconnect') { await disconnectCompanion(); return; }

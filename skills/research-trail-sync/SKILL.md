@@ -29,6 +29,6 @@ When a conversation shifts to a distinct research question, dataset, or study ob
 
 For this user's local installation, read [local-bindings.md](references/local-bindings.md) to resolve the app and known project IDs.
 
-For structured events, use the receipt and the last persisted sequence as evidence of progress synchronization. For historical imports, verify the import by reading it back. State separately what was collected, what was verified, and what remains unknown. Follow the project's AGENTS.md for server file protection.
+For structured events, use the receipt and the last persisted sequence as evidence of progress synchronization. After a monitored run completes and its results are verified, also import the verified variant, run, and snapshot into the project's `实验方案` via `POST /api/import` (using `targetProjectId` and `preserveActiveProject: true`, keeping pooled and fold-mean metrics separate) so it appears in `实验方案` and `方案对比`. For historical imports, verify the import by reading it back. State separately what was collected, what was verified, and what remains unknown. Follow the project's AGENTS.md for server file protection.
 
 Do not install this skill automatically. Install it only into the Codex environment that actually runs the research conversation, after the workflow has been reviewed and tested.
